@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>태백 명소 지도 (BGM 자동, 글로우+채움+외곽선)</title>
+
+  <!-- Leaflet -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- Geocoder -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-control-geocoder/dist/Control.Geocoder.css"/>
+  <script src="https://unpkg.com/leaflet-control-geocoder/dist/Control.Geocoder.js"></script>
+
+  <style>
+    html,body{height:100%;margin:0}
+    #map{width:100%;height:100vh}
+    .leaflet-control-layers{font-size:14px}
+
+    /* 팝업 레이아웃 */
+    .spot-popup{min-width:240px;max-width:520px}
+    .spot-popup h3{margin:0 0 .25em;font-size:18px;line-height:1.2}
+    .spot-meta{opacity:.75;font-size:12px;margin-bottom:.5em}
+    .spot-desc{margin:.25em 0 .5em;line-height:1.4}
+    .popup-img{display:block;width:100%;height:auto;border-radius:6px}
+
+    /* BGM 컨트롤 */
+    .leaflet-control-bgm{
+      background:#fff;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,.15);
+      padding:8px;display:flex;align-items:center;gap:8px;font:14px/1.2 system-ui,-apple-system,Segoe UI,Roboto,Arial;
+    }
+    .leaflet-control-bgm button{
+      border:0;background:#111;color:#fff;border-radius:6px;padding:6px 10px;cursor:pointer;
+    }
+    .leaflet-control-bgm input[type="range"]{ width:110px; }
+    .leaflet-control-bgm .label{opacity:.7}
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <!-- BGM: 같은 폴더의 "캉이와 타라.mp3" (URL 인코딩 적용) -->
+  <audio id="bgm" preload="auto" loop autoplay muted playsinline
+    src="캉이와%20타라.mp3"></audio>
+
+<script>
+/* ───────── 0) 기본 지도 + 힐셰이드 ───────── */
+const map = L.map('map', { center:[37.1649,128.9856], zoom:12, zoomControl:true });
+
+const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+  maxZoom:19, attribution:'&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+map.createPane('hillshade');
+map.getPane('hillshade').style.mixBlendMode = 'multiply';
+const hillshade = L.tileLayer(
+  'https://services.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}',
+  { pane:'hillshade', opacity:0.6, attribution:'Hillshade © Esri, USGS, NOAA' }
+).addTo(map);
+
+/* 지명 검색 – 자동 마커 방지 */
+L.Control.geocoder({ defaultMarkGeocode:false, placeholder:'장소 검색(예: 황지연못)' })
+  .on('markgeocode', e=>{
+    const b=e.geocode.bbox;
+    const poly=L.polygon([b.getSouthEast(),b.getNorthEast(),b.getNorthWest(),b.getSouthWest()]);
+    map.fitBounds(poly.getBounds());
+    removeOrphanMarkers();
+  })
+  .addTo(map);
+
+/* ───────── 1) 데이터 ───────── */
+const places = [
+  { name:'태백시',  category:'자연', lat:37.324604, lng:128.970477,},
+  { name:'황지연못',  category:'자연', lat:37.170600, lng:128.986300, img:'황지연못.png', desc:'태백을 상징하는 샘물' },
+  { name:'구문소',    category:'자연', lat:37.093143, lng:129.042284, img:'구문소1.png' },
+  { name:'태백 해바라기 축제', category:'명소', lat:37.206780, lng:128.989800, img:'해바라기축제.png'  },
+  { name:'태백 자연사 박물관', category:'역사문화', lat:37.095079, lng:129.039603, img:'태백자연사박물관.png'  },
+  { name:'태백 석탄박물관', category:'역사문화', lat:37.121967, lng:128.955073, img:'석탄박물관.png'  },
+  { name:'철암 쇠바우꼴축제장', category:'명소', lat:37.115826, lng:129.037408, img:'철암쇠바우꼴.png' },
+  { name:'매봉산 바람의 언덕', category:'명소', lat:37.214948, lng:128.964687, img:'매봉산 바람의 언덕.png'  },
+  { name:'철암역',  category:'명소', lat:37.113293, lng:129.036393, img:'철암역사.png' },
+  { name:'용연동굴', category:'자연', lat:37.209903, lng:128.941775, img:'용연동굴.png' },
+  { name:'검룡소', category:'자연', lat:37.227935, lng:128.924745, img:'검룡소.png'  },
+  { name:'태백산', category:'자연', lat:37.096565, lng:128.916711, img:'태백산.png' },
+  { name:'태백 눈꽃 축제', category:'자연', lat:37.116591, lng:128.949161, img:'눈꽃 축제.png' },
+  { name:'철암단풍', category:'명소', lat:37.126901, lng:129.042897, img:'단풍 축제.png' },
+  { name:'황지천 산책길', category:'자연', lat:37.173618, lng:128.994309, img:'황지천.png'},
+  { name:'통리 오로라파크', category:'명소', lat:37.173542, lng:129.039146, img:'통리오로라파크.png'},
+  { name:'태양의 후예 촬영지', category:'명소', lat:37.161771, lng:129.043009, img:'태양의 후예 촬영지.png'},
+  { name:'통리 5일장', category:'명소', lat:37.168619, lng:129.036370, img:'통리5일장.png' },
+  { name:'365세이프타운', category:'체험', lat:37.100646, lng:129.024040, img:'365세이프타운.png' },
+  { name:'상장동 벽화 거리', category:'명소', lat:37.147674, lng:128.990054,img:'상장동 벽화거리.png' }
+];
+
+/* ───────── 1-1) 아이콘 ───────── */
+const ICONS = {
+   '태백시':{ url:'taebaekloge.png', size:[300,300], small:[300,300], anchor:[24,48], popup:[0,-40] },
+  '황지연못':{ url:'hwangji.png', size:[48,48], small:[48,48], anchor:[48,48], popup:[0,-40] },
+  '구문소':{ url:'gumunso.png', size:[44,44], small:[48,48] },
+  '황지천 산책길':{ url:'hwangji stream trail.png', size:[44,44], small:[38,38] },
+  '검룡소':{ url:'geomnyongso.png', size:[44,44], small:[38,38] },
+  '용연동굴':{ url:'yongyeon cave.png', size:[44,44], small:[38,38] },
+  '태백산':{ url:'Taebaeksan.png', size:[48,48], small:[38,38] },
+  '태백 눈꽃 축제':{ url:'snow flower festival.png', size:[46,46], small:[38,38] },
+  '태백 자연사 박물관':{ url:'natural history museum.png', size:[44,44], small:[38,38] },
+  '태백 석탄박물관':{ url:'taebaek coal museum.png', size:[44,44], small:[38,38] },
+  '태백 해바라기 축제':{ url:'taebaek sunflower festival.png', size:[48,48], small:[38,38] },
+  '철암 쇠바우꼴축제장':{ url:'cheoram soebaukkol village.png', size:[46,46], small:[38,38] },
+  '매봉산 바람의 언덕':{ url:'maebongsan wind farm.png', size:[60,60], small:[40,40] },
+  '철암역':{ url:'Cheoram Colliery Station.png', size:[48,48], small:[38,38] },
+  '철암단풍':{ url:'autumn leaves festival.png', size:[46,46], small:[38,38] },
+  '통리 오로라파크':{ url:'tongni aurora park.png', size:[46,46], small:[38,38] },
+  '통리 5일장':{ url:'tongni five-day market.png', size:[46,46], small:[38,38] },
+  '태양의 후예 촬영지':{ url:'Descendants of the Sun Filming Site.png', size:[48,48], small:[38,38] },
+  '상장동 벽화 거리':{ url:'sangjang-dong mural village.png', size:[48,48], small:[38,38] },
+  '365세이프타운':{ url:'365 safe town.png', size:[46,46], small:[38,38] }
+
+};
+const defaultIcon = new L.Icon.Default();
+const tinyIcon = new L.Icon({
+  iconUrl:'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
+  iconRetinaUrl:'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
+  shadowUrl:'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+  iconSize:[16,26], iconAnchor:[8,26], popupAnchor:[1,-20], shadowSize:[26,26]
+});
+function getIcon(name, small){
+  const s = ICONS[name];
+  if(!s) return small? tinyIcon : defaultIcon;
+  const sz = small? (s.small || s.size) : s.size;
+  return L.icon({
+    iconUrl:s.url, iconSize:sz,
+    iconAnchor:s.anchor || [sz[0]/2, sz[1]],
+    popupAnchor:s.popup || [0, -Math.max(24, sz[1]*0.75)],
+    shadowUrl:'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+    shadowSize:[41,41], shadowAnchor:[13,41]
+  });
+}
+
+/* ───────── 2) 팝업 ───────── */
+function popupHtml(p){
+  const imgHtml = p.img ? `<img class="popup-img" data-base="img" src="${p.img}" alt="${p.name}">` : '';
+  return `
+    <div class="spot-popup">
+      <h3>${p.name}</h3>
+      ${p.category ? `<div class="spot-meta">${p.category}</div>` : ''}
+      ${p.desc ? `<div class="spot-desc">${p.desc}</div>` : ''}
+      ${imgHtml}
+    </div>`;
+}
+function updatePopupMediaSizes(){
+  const z = map.getZoom();
+  const w = Math.max(240, Math.min(460, 180 + (z*20)));
+  document.querySelectorAll('.leaflet-popup .popup-img').forEach(img=>{
+    img.style.maxWidth = w + 'px';
+  });
+}
+
+/* ───────── 2-1) 마커 렌더링 ───────── */
+const groups = {};
+function ensureGroup(cat){ if(!groups[cat]) groups[cat]=L.layerGroup().addTo(map); }
+const ALL_MARKERS = [];
+let layerControl=null;
+
+function renderMarkers(){
+  Object.values(groups).forEach(g=>g.clearLayers());
+  ALL_MARKERS.length = 0;
+
+  places.forEach(p=>{
+    ensureGroup(p.category || '기타');
+    if(p.lat && p.lng){
+      const m = L.marker([p.lat,p.lng], { icon:getIcon(p.name,false) })
+        .bindPopup(popupHtml(p), { maxWidth:520, autoPan:true })
+        .on('popupopen', updatePopupMediaSizes)
+        .addTo(groups[p.category || '기타']);
+      m.options._placeName = p.name;
+      ALL_MARKERS.push(m);
+    }
+  });
+
+  if(!layerControl){
+    layerControl = L.control.layers(
+      { '기본지도 (OSM)': osm },
+      { '지형 음영': hillshade, ...groups },
+      { collapsed:false, position:'topright' }
+    ).addTo(map);
+  }
+}
+renderMarkers();
+
+/* 뷰 변화 시 팝업 크기/아이콘 스케일 */
+function getViewRadiusKm(){
+  const b = map.getBounds(), c = map.getCenter();
+  return map.distance(c, b.getNorthEast())/1000.0;
+}
+let lastSmall = null;
+function onViewChanged(){
+  updatePopupMediaSizes();
+  const small = getViewRadiusKm() >= 5;
+  if (small !== lastSmall) {
+    ALL_MARKERS.forEach(m=> m.setIcon(getIcon(m.options._placeName, small)));
+    lastSmall = small;
+  }
+}
+map.on('zoomend moveend', onViewChanged);
+
+/* 유령 마커 제거 */
+function removeOrphanMarkers(){
+  const ours = new Set(ALL_MARKERS.map(m=>m._leaflet_id));
+  map.eachLayer(l=>{
+    if(l instanceof L.Marker){
+      const notOurs = !l.options?._placeName || !ours.has(l._leaflet_id);
+      if(notOurs) map.removeLayer(l);
+    }
+  });
+}
+removeOrphanMarkers();
+map.on('layeradd', ()=> setTimeout(removeOrphanMarkers,0));
+
+/* ───────── 3) 태백시 경계(글로우+채움+외곽선) ───────── */
+const BORDER_STYLE = { color:'#336633', weight:8, opacity:1, fill:false };   // 외곽선용
+const GLOW_STYLE   = { color:'#F5F5F5', weight:12, opacity:.35, fill:false }; // 선 뒤쪽 발광
+const FILL_STYLE   = { fill:true, fillColor:'#FFFFFF', fillOpacity:0.55, stroke:false }; // 내부 면
+
+
+map.createPane('taebaek-glow');   map.getPane('taebaek-glow').style.zIndex = 350;
+map.createPane('taebaek-fill');   map.getPane('taebaek-fill').style.zIndex = 360;
+map.getPane('taebaek-fill').style.pointerEvents = 'none';
+map.createPane('taebaek-border'); map.getPane('taebaek-border').style.zIndex = 370;
+
+let TAEBAEK_BOUNDS = null;
+
+fetch('taebaek_boundary.geojson')
+  .then(r=>r.json())
+  .then(geo=>{
+    L.geoJSON(geo, { style:GLOW_STYLE, pane:'taebaek-glow', interactive:false }).addTo(map);
+    L.geoJSON(geo, {
+      pane:'taebaek-fill', interactive:false,
+      style: f => ['Polygon','MultiPolygon'].includes(f.geometry?.type) ? FILL_STYLE : {opacity:0, fill:false}
+    }).addTo(map);
+    const border = L.geoJSON(geo, { style:BORDER_STYLE, pane:'taebaek-border' }).addTo(map);
+    TAEBAEK_BOUNDS = border.getBounds();
+    map.fitBounds(TAEBAEK_BOUNDS, { padding:[20,20] });
+    onViewChanged();
+  })
+  .catch(err=>console.warn('⚠️ GeoJSON 로드 오류: 로컬 서버(http://localhost:3000)로 열어주세요.', err));
+
+/* ───────── 4) BGM: 모달 없이 자동(무음) 시작 → 첫 상호작용 시 해제 ───────── */
+(function setupBgmAutoStart(){
+  const audio = document.getElementById('bgm');
+  if(!audio) return;
+
+  // 1) 무음 상태로 미리 재생 (정책 허용)
+  audio.volume = 0.25;
+  audio.play().catch(()=>{ /* 일부 브라우저에선 여기서 막혀도 무시 */ });
+
+  // 2) 첫 상호작용에서 자동으로 음소거 해제 + 재생
+  let unlocked = false;
+  const unlock = async () => {
+    if (unlocked) return;
+    unlocked = true;
+    try {
+      audio.muted = false;
+      if (audio.paused) await audio.play();
+    } catch (e) {
+      setTimeout(async ()=>{ try { audio.muted=false; if(audio.paused) await audio.play(); } catch(_){} }, 120);
+    }
+    detach();
+  };
+
+  const events = ['pointerdown','click','wheel','keydown','touchstart','touchend','focus'];
+  const targets = [window, document, document.body, map.getContainer()];
+
+  const attach = () => {
+    targets.forEach(t => events.forEach(ev => t.addEventListener(ev, unlock, {passive:true})));
+    map.once('zoomstart', unlock);
+    map.once('movestart', unlock);
+    map.once('dragstart', unlock);
+  };
+  const detach = () => {
+    targets.forEach(t => events.forEach(ev => t.removeEventListener(ev, unlock)));
+  };
+  attach();
+
+  // 3) 좌상단 컨트롤 (재생/일시정지 + 볼륨)
+  const BgmControl = L.Control.extend({
+    options: { position: 'topleft' },
+    onAdd: function(){
+      const wrap = L.DomUtil.create('div', 'leaflet-control-bgm');
+      const btn = L.DomUtil.create('button', '', wrap);
+      btn.textContent = audio.paused ? '▶︎ 재생' : '⏸ 일시정지';
+
+      const volWrap = L.DomUtil.create('div','',wrap);
+      const label = L.DomUtil.create('span','label',volWrap);
+      label.textContent = '볼륨';
+      const vol = L.DomUtil.create('input','',volWrap);
+      vol.type = 'range'; vol.min = 0; vol.max = 1; vol.step = 0.01; vol.value = audio.volume;
+
+      L.DomEvent.disableClickPropagation(wrap);
+      L.DomEvent.disableScrollPropagation(wrap);
+
+      btn.addEventListener('click', async () => {
+        if(audio.paused){ await audio.play(); btn.textContent='⏸ 일시정지'; }
+        else { audio.pause(); btn.textContent='▶︎ 재생'; }
+      });
+      vol.addEventListener('input', e => audio.volume = parseFloat(e.target.value || '0.25'));
+
+      document.addEventListener('visibilitychange', ()=>{
+        if(document.hidden){
+          audio._prevVol = audio.volume;
+          audio.volume = Math.min(audio.volume, 0.05);
+        }else if(audio._prevVol!=null){
+          audio.volume = audio._prevVol; audio._prevVol=null;
+        }
+      });
+
+      return wrap;
+    }
+  });
+  map.addControl(new BgmControl());
+})();
+</script>
+</body>
+</html>
